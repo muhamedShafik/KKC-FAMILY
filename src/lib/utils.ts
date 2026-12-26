@@ -72,3 +72,64 @@ export function avatarColor(name: string): string {
   return PALETTE[Math.abs(hash) % PALETTE.length];
 }
 
+// ── Member sorting helpers ─────────────────────────────────────
+export interface SortableMemberLike {
+  birth_order?: number | null;
+  sort_order?: number | null;
+  dob?: string | null;
+  created_at?: string | null;
+  full_name?: string;
+  name?: string;
+}
+
+function compareNullableNumbers(a: number | null | undefined, b: number | null | undefined): number {
+  const aValid = typeof a === 'number' && Number.isFinite(a);
+  const bValid = typeof b === 'number' && Number.isFinite(b);
+  if (aValid && bValid) return (a as number) - (b as number);
+  if (aValid) return -1;
+  if (bValid) return 1;
+  return 0;
+}
+
+function compareNullableDatesAsc(a: string | null | undefined, b: string | null | undefined): number {
+  if (a && b) return a.localeCompare(b);
+  if (a) return -1;
+  if (b) return 1;
+  return 0;
+}
+
+/** Sort children / siblings by birth order: explicit birth_order -> DOB (oldest first) -> sort_order -> created_at -> name */
+export function compareByBirthOrder(a: SortableMemberLike, b: SortableMemberLike): number {
+  const birthCmp = compareNullableNumbers(a.birth_order, b.birth_order);
+  if (birthCmp !== 0) return birthCmp;
+
+  const dobCmp = compareNullableDatesAsc(a.dob, b.dob);
+  if (dobCmp !== 0) return dobCmp;
+
+  const sortCmp = compareNullableNumbers(a.sort_order, b.sort_order);
+  if (sortCmp !== 0) return sortCmp;
+
+  const createdCmp = compareNullableDatesAsc(a.created_at, b.created_at);
+  if (createdCmp !== 0) return createdCmp;
+
+  return (a.full_name ?? a.name ?? '').localeCompare(b.full_name ?? b.name ?? '');
+}
+
+/** Sort general member lists by explicit sort_order (nulls last) -> created_at -> birth_order -> DOB -> name */
+export function compareBySortOrder(a: SortableMemberLike, b: SortableMemberLike): number {
+  const sortCmp = compareNullableNumbers(a.sort_order, b.sort_order);
+  if (sortCmp !== 0) return sortCmp;
+
+  const createdCmp = compareNullableDatesAsc(a.created_at, b.created_at);
+  if (createdCmp !== 0) return createdCmp;
+
+  const birthCmp = compareNullableNumbers(a.birth_order, b.birth_order);
+  if (birthCmp !== 0) return birthCmp;
+
+  const dobCmp = compareNullableDatesAsc(a.dob, b.dob);
+  if (dobCmp !== 0) return dobCmp;
+
+  return (a.full_name ?? a.name ?? '').localeCompare(b.full_name ?? b.name ?? '');
+}
+
+

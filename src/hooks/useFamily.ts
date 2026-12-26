@@ -3,7 +3,8 @@ import {
   fetchFounders, fetchPublishedMembers, fetchAllMembers, fetchMemberById,
   fetchMemberWithRelations, getCachedMemberWithRelations,
   upsertMember, archiveMember, deleteMember,
-  updateMemberStatus, buildFamilyTree, fetchGallery,
+  updateMemberStatus, updateMemberOrder, updateChildrenBirthOrder,
+  buildFamilyTree, fetchGallery,
   fetchHistory, upsertHistoryEntry, upsertGalleryItem,
   deleteGalleryItem, deleteHistoryEntry,
   exportFamilyData, setupFounders,
@@ -131,6 +132,35 @@ export function useUpsertMember() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (m: Partial<FamilyMember> & { full_name: string }) => upsertMember(m),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['members'] });
+      qc.invalidateQueries({ queryKey: ['founders'] });
+      qc.invalidateQueries({ queryKey: ['family-tree'] });
+      qc.invalidateQueries({ queryKey: ['member'] });
+    },
+  });
+}
+
+// ── Update Member Sort / Birth Order ───────────────────────────
+export function useUpdateMemberOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, birth_order, sort_order }: { id: string; birth_order?: number | null; sort_order?: number | null }) =>
+      updateMemberOrder(id, { birth_order, sort_order }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['members'] });
+      qc.invalidateQueries({ queryKey: ['founders'] });
+      qc.invalidateQueries({ queryKey: ['family-tree'] });
+      qc.invalidateQueries({ queryKey: ['member'] });
+    },
+  });
+}
+
+// ── Reorder Children by Birth Order ────────────────────────────
+export function useReorderChildren() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (orderedChildIds: string[]) => updateChildrenBirthOrder(orderedChildIds),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['members'] });
       qc.invalidateQueries({ queryKey: ['founders'] });

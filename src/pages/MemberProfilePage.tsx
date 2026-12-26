@@ -3,7 +3,7 @@ import { ArrowLeft, MapPin, Briefcase, Calendar, Heart, Users, Star, Book, Lock,
 import { useMemberWithRelations, usePrefetchMember } from '@/hooks/useFamily';
 import { useAuth } from '@/contexts/AuthContext';
 import { Avatar, Badge, Button, Skeleton } from '@/components/ui';
-import { calcAge, formatDate } from '@/lib/utils';
+import { calcAge, formatDate, compareByBirthOrder } from '@/lib/utils';
 import { motion } from 'framer-motion';
 
 function InfoBlock({ icon: Icon, label, value }: { icon: React.ElementType; label: string; value: string }) {
@@ -205,7 +205,17 @@ export default function MemberProfilePage() {
                   Children ({member.children.length})
                 </h3>
               </div>
-              {member.children.map(c => <RelationRow key={c.id} member={c} rel="Child" onHover={prefetchMember} />)}
+              {member.children
+                .slice()
+                .sort(compareByBirthOrder)
+                .map((c, idx) => (
+                  <RelationRow
+                    key={c.id}
+                    member={c}
+                    rel={c.birth_order != null ? `Child · #${c.birth_order}` : `Child · #${idx + 1}`}
+                    onHover={prefetchMember}
+                  />
+                ))}
             </div>
           )}
 
@@ -217,7 +227,17 @@ export default function MemberProfilePage() {
                   Siblings ({member.siblings.length})
                 </h3>
               </div>
-              {member.siblings.map(s => <RelationRow key={s.id} member={s} rel="Sibling" onHover={prefetchMember} />)}
+              {member.siblings
+                .slice()
+                .sort(compareByBirthOrder)
+                .map(s => (
+                  <RelationRow
+                    key={s.id}
+                    member={s}
+                    rel={s.birth_order != null ? `Sibling · #${s.birth_order}` : 'Sibling'}
+                    onHover={prefetchMember}
+                  />
+                ))}
             </div>
           )}
 

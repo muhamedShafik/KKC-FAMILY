@@ -1,5 +1,5 @@
 // KKKC Family Service Worker for PWA
-const CACHE_NAME = 'KKKC-family-pwa-v1';
+const CACHE_NAME = 'KKKC-family-pwa-v2';
 
 // Install event
 self.addEventListener('install', (event) => {

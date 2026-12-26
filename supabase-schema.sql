@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS family_members (
   hometown          TEXT,
   branch            TEXT,
   generation        INTEGER DEFAULT 1,
+  birth_order       INTEGER,
+  sort_order        INTEGER,
   status            TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','archived')),
   profile_photo_url TEXT,
   is_public         BOOLEAN NOT NULL DEFAULT TRUE,

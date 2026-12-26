@@ -277,8 +277,11 @@ function ProfilePanel({ node, onClose }: { node: TreeNode; onClose: () => void }
               Children ({node.children.length})
             </p>
             <div className="space-y-2">
-              {node.children.map(c => (
+              {node.children.map((c, idx) => (
                 <div key={c.id} className="flex items-center gap-3">
+                  <span className="w-5 h-5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold flex items-center justify-center flex-shrink-0">
+                    {c.birth_order ?? idx + 1}
+                  </span>
                   <Avatar name={c.name} src={c.profile_photo_url} size="sm" />
                   <span className="text-sm font-medium text-stone-800">{c.name}</span>
                 </div>

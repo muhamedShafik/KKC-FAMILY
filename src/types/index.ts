@@ -18,6 +18,8 @@ export interface FamilyMember {
   occupation: string | null;
   hometown: string | null;
   branch: string | null;        // family branch label
+  birth_order?: number | null;  // position among siblings / children of parent
+  sort_order?: number | null;   // custom list display sort order
   status: MemberStatus;
   profile_photo_url: string | null;
   is_public: boolean;
@@ -95,6 +97,8 @@ export interface TreeNode {
   dod: string | null;
   profile_photo_url: string | null;
   branch: string | null;
+  birth_order?: number | null;
+  sort_order?: number | null;
   spouses: TreeNode[];
   children: TreeNode[];
 }
