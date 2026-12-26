@@ -132,6 +132,7 @@ function AddMemberForm({ onSuccess }: { onSuccess: () => void }) {
     full_name: '',
     gender: 'male',
     dob: '',
+    birth_order: '',
     occupation: '',
     hometown: '',
     branch: '',
@@ -150,6 +151,7 @@ function AddMemberForm({ onSuccess }: { onSuccess: () => void }) {
         full_name: form.full_name.trim(),
         gender: form.gender as 'male' | 'female' | 'other',
         dob: form.dob || null,
+        birth_order: form.birth_order ? Number(form.birth_order) : null,
         occupation: form.occupation || null,
         hometown: form.hometown || null,
         branch: form.branch || null,
@@ -195,12 +197,22 @@ function AddMemberForm({ onSuccess }: { onSuccess: () => void }) {
           { value: 'other', label: 'Other' },
         ]}
       />
-      <Input
-        label="Date of Birth"
-        type="date"
-        value={form.dob}
-        onChange={e => setForm(f => ({ ...f, dob: e.target.value }))}
-      />
+      <div className="grid sm:grid-cols-2 gap-4">
+        <Input
+          label="Date of Birth"
+          type="date"
+          value={form.dob}
+          onChange={e => setForm(f => ({ ...f, dob: e.target.value }))}
+        />
+        <Input
+          label="Birth Order (Optional)"
+          type="number"
+          min={1}
+          value={form.birth_order}
+          onChange={e => setForm(f => ({ ...f, birth_order: e.target.value }))}
+          placeholder="e.g. 1 (eldest), 2 (second)"
+        />
+      </div>
       <Input
         label="Occupation"
         value={form.occupation}

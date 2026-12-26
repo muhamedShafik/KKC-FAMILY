@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Plus, Edit, Archive, Trash2, Eye, Search, Filter, Users } from 'lucide-react';
 import { useAllMembers, useArchiveMember, useDeleteMember, useUpdateMemberStatus } from '@/hooks/useFamily';
 import { Avatar, Badge, Button, EmptyState, Skeleton } from '@/components/ui';
-import { formatDate, calcAge } from '@/lib/utils';
+import { formatDate, calcAge, compareByBirthOrder, compareBySortOrder } from '@/lib/utils';
 import type { MemberStatus } from '@/types';
 import toast from 'react-hot-toast';
 
@@ -20,12 +20,21 @@ export default function AdminMembersPage() {
   const updateStatus = useUpdateMemberStatus();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<MemberStatus | ''>('');
+  const [sortBy, setSortBy] = useState<'default' | 'birth_asc' | 'name_asc' | 'recent'>('default');
 
-  const filtered = members.filter(m => {
-    const matchSearch = !search || m.full_name.toLowerCase().includes(search.toLowerCase());
-    const matchStatus = !statusFilter || m.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
+  const filtered = members
+    .filter(m => {
+      const matchSearch = !search || m.full_name.toLowerCase().includes(search.toLowerCase());
+      const matchStatus = !statusFilter || m.status === statusFilter;
+      return matchSearch && matchStatus;
+    })
+    .slice()
+    .sort((a, b) => {
+      if (sortBy === 'birth_asc') return compareByBirthOrder(a, b);
+      if (sortBy === 'name_asc') return a.full_name.localeCompare(b.full_name);
+      if (sortBy === 'recent') return (b.created_at || '').localeCompare(a.created_at || '');
+      return compareBySortOrder(a, b);
+    });
 
   const handleArchive = async (id: string, name: string) => {
     if (!confirm(`Archive ${name}? They will be hidden from the public site.`)) return;
@@ -71,7 +80,17 @@ export default function AdminMembersPage() {
             className="w-full pl-9 pr-4 py-2 rounded-xl border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
           />
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value as any)}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-stone-200 text-stone-700 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          >
+            <option value="default">Sort: Sort Order</option>
+            <option value="birth_asc">Sort: Birth Order</option>
+            <option value="name_asc">Sort: Name (A–Z)</option>
+            <option value="recent">Sort: Recently Added</option>
+          </select>
           {(['', 'published', 'draft', 'archived'] as const).map(s => (
             <button
               key={s}
@@ -118,7 +137,7 @@ export default function AdminMembersPage() {
             <thead>
               <tr className="border-b border-stone-100">
                 <th className="text-left p-4 text-xs font-semibold text-stone-500 uppercase tracking-wider">Member</th>
-                <th className="text-left p-4 text-xs font-semibold text-stone-500 uppercase tracking-wider hidden sm:table-cell">Branch / Gen</th>
+                <th className="text-left p-4 text-xs font-semibold text-stone-500 uppercase tracking-wider hidden sm:table-cell">Branch / Order</th>
                 <th className="text-left p-4 text-xs font-semibold text-stone-500 uppercase tracking-wider hidden md:table-cell">Born</th>
                 <th className="text-left p-4 text-xs font-semibold text-stone-500 uppercase tracking-wider">Status</th>
                 <th className="text-right p-4 text-xs font-semibold text-stone-500 uppercase tracking-wider">Actions</th>
@@ -138,7 +157,20 @@ export default function AdminMembersPage() {
                   </td>
                   <td className="p-4 hidden sm:table-cell">
                     <p className="text-sm text-stone-700">{m.branch ?? '—'}</p>
-                    {/* <p className="text-xs text-stone-400">Gen {m.generation ?? '?'}</p> */}
+                    {(m.sort_order != null || m.birth_order != null) && (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {m.sort_order != null && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 font-medium">
+                            Sort #{m.sort_order}
+                          </span>
+                        )}
+                        {m.birth_order != null && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">
+                            Birth #{m.birth_order}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className="p-4 hidden md:table-cell text-sm text-stone-600">
                     {formatDate(m.dob)}

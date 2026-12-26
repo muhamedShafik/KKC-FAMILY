@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Search, Filter, Users } from 'lucide-react';
 import { usePublishedMembers, usePrefetchMember } from '@/hooks/useFamily';
 import { Avatar, Badge, EmptyState, SectionHeader, Skeleton, Input, Select } from '@/components/ui';
-import { calcAge, formatDate } from '@/lib/utils';
+import { calcAge, formatDate, compareByBirthOrder, compareBySortOrder } from '@/lib/utils';
 import type { FamilyMember } from '@/types';
 import { motion } from 'framer-motion';
 
@@ -57,6 +57,7 @@ export default function MembersPage() {
   const [search, setSearch] = useState('');
   const [genFilter, setGenFilter] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
+  const [sortBy, setSortBy] = useState<'default' | 'birth_asc' | 'birth_desc' | 'name_asc'>('default');
 
   // const generations = useMemo(() => {
   //   const gens = [...new Set(members.map(m => m.generation).filter(Boolean))].sort() as number[];
@@ -69,7 +70,7 @@ export default function MembersPage() {
   }, [members]);
 
   const filtered = useMemo(() => {
-    return members.filter(m => {
+    const list = members.filter(m => {
       const matchSearch = !search || m.full_name.toLowerCase().includes(search.toLowerCase())
         || m.occupation?.toLowerCase().includes(search.toLowerCase())
         || m.hometown?.toLowerCase().includes(search.toLowerCase());
@@ -77,7 +78,11 @@ export default function MembersPage() {
       const matchBranch = !branchFilter || m.branch === branchFilter;
       return matchSearch && matchBranch;
     });
-  }, [members, search, genFilter, branchFilter]);
+    if (sortBy === 'birth_asc') return list.slice().sort(compareByBirthOrder);
+    if (sortBy === 'birth_desc') return list.slice().sort((a, b) => compareByBirthOrder(b, a));
+    if (sortBy === 'name_asc') return list.slice().sort((a, b) => a.full_name.localeCompare(b.full_name));
+    return list.slice().sort(compareBySortOrder);
+  }, [members, search, genFilter, branchFilter, sortBy]);
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -111,9 +116,20 @@ export default function MembersPage() {
           placeholder="All Branches"
           className="sm:w-40"
         />
-        {(search || genFilter || branchFilter) && (
+        <Select
+          options={[
+            { value: 'default', label: 'Sort: Default Order' },
+            { value: 'birth_asc', label: 'Sort: Birth Order (Oldest)' },
+            { value: 'birth_desc', label: 'Sort: Youngest First' },
+            { value: 'name_asc', label: 'Sort: Name (A–Z)' },
+          ]}
+          value={sortBy}
+          onChange={e => setSortBy(e.target.value as any)}
+          className="sm:w-48"
+        />
+        {(search || genFilter || branchFilter || sortBy !== 'default') && (
           <button
-            onClick={() => { setSearch(''); setGenFilter(''); setBranchFilter(''); }}
+            onClick={() => { setSearch(''); setGenFilter(''); setBranchFilter(''); setSortBy('default'); }}
             className="text-sm text-amber-700 hover:text-amber-900 px-3 py-2 rounded-xl hover:bg-amber-50 transition-colors whitespace-nowrap"
           >
             Clear filters

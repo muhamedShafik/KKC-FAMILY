@@ -2,11 +2,13 @@
 // Full data-layer for KKKC Family – Supabase + Cloudinary
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import supabase, { isSupabaseConfigured } from './supabase';
+import { compareByBirthOrder, compareBySortOrder } from '@/lib/utils';
 import type {
   FamilyMember,
   FamilyMemberWithRelations,
   GalleryItem,
   FamilyHistoryEntry,
+  Relationship,
   TreeNode,
   RelationshipType,
   MemberStatus,
@@ -170,20 +172,97 @@ export function clearRelationsLocalCache(idA?: string, idB?: string): void {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Order overrides fallback (if DB migration hasn't been applied yet)
+// ─────────────────────────────────────────────────────────────────────────────
+const ORDER_OVERRIDES_KEY = 'kkkc_member_orders_v1';
+const LOCAL_RELS_KEY = 'kkc_relationships_v1';
+
+interface OrderOverride {
+  birth_order?: number | null;
+  sort_order?: number | null;
+}
+
+function getLocalOrderOverrides(): Record<string, OrderOverride> {
+  try {
+    return JSON.parse(localStorage.getItem(ORDER_OVERRIDES_KEY) || '{}') as Record<string, OrderOverride>;
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalOrderOverride(id: string, override: OrderOverride): void {
+  try {
+    const map = getLocalOrderOverrides();
+    map[id] = override;
+    localStorage.setItem(ORDER_OVERRIDES_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function removeLocalOrderOverride(id: string): void {
+  try {
+    const map = getLocalOrderOverrides();
+    if (id in map) {
+      delete map[id];
+      localStorage.setItem(ORDER_OVERRIDES_KEY, JSON.stringify(map));
+    }
+  } catch {}
+}
+
+function applyOrderOverride(
+  member: FamilyMember,
+  overrides: Record<string, OrderOverride> = getLocalOrderOverrides()
+): FamilyMember {
+  const ov = overrides[member.id];
+  if (!ov) return member;
+  return {
+    ...member,
+    birth_order: member.birth_order !== undefined ? member.birth_order : (ov.birth_order ?? null),
+    sort_order: member.sort_order !== undefined ? member.sort_order : (ov.sort_order ?? null),
+  };
+}
+
+function applyOrderOverrides(members: FamilyMember[]): FamilyMember[] {
+  const overrides = getLocalOrderOverrides();
+  if (!Object.keys(overrides).length) return members;
+  return members.map(m => applyOrderOverride(m, overrides));
+}
+
+function normalizeOrderNumber(val: unknown): number | null {
+  if (val === '' || val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? Math.trunc(num) : null;
+}
+
+function isMissingOrderColumnError(err: any): boolean {
+  const msg = String(err?.message || err?.details || '');
+  return (
+    err?.code === 'PGRST204' ||
+    err?.code === '42703' ||
+    /birth_order|sort_order/i.test(msg)
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Members
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Earliest published members (founders — oldest by created_at) */
+/** Earliest published members (founders — sorted by sort_order then created_at) */
 export async function fetchFounders(): Promise<FamilyMember[]> {
-  if (!isSupabaseConfigured) return getLocalMembers().filter(m => m.status === 'published').slice(0, 4);
+  if (!isSupabaseConfigured) {
+    return applyOrderOverrides(getLocalMembers())
+      .filter(m => m.status === 'published')
+      .sort(compareBySortOrder)
+      .slice(0, 4);
+  }
   const { data, error } = await supabase
     .from('family_members')
     .select('*')
     .eq('status', 'published')
-    .order('created_at', { ascending: true })
-    .limit(4);
+    .order('created_at', { ascending: true });
   if (error) throw error;
-  const members = data as FamilyMember[];
+  const members = applyOrderOverrides(data as FamilyMember[])
+    .sort(compareBySortOrder)
+    .slice(0, 4);
   if (members.length) {
     try { localStorage.setItem('kkc_founders_cache_v2', JSON.stringify(members)); } catch {}
   }
@@ -192,47 +271,89 @@ export async function fetchFounders(): Promise<FamilyMember[]> {
 
 /** All published members */
 export async function fetchPublishedMembers(): Promise<FamilyMember[]> {
-  if (!isSupabaseConfigured) return getLocalMembers().filter(m => m.status === 'published');
+  if (!isSupabaseConfigured) {
+    return applyOrderOverrides(getLocalMembers())
+      .filter(m => m.status === 'published')
+      .sort(compareBySortOrder);
+  }
   const { data, error } = await supabase
     .from('family_members')
     .select('*')
     .eq('status', 'published')
     .order('created_at', { ascending: true });
   if (error) throw error;
-  const members = data as FamilyMember[];
+  const members = applyOrderOverrides(data as FamilyMember[]).sort(compareBySortOrder);
   try { localStorage.setItem('kkc_published_members_cache_v2', JSON.stringify(members)); } catch {}
   return members;
 }
 
 /** All members (admin) */
 export async function fetchAllMembers(): Promise<FamilyMember[]> {
-  if (!isSupabaseConfigured) return getLocalMembers();
+  if (!isSupabaseConfigured) {
+    return applyOrderOverrides(getLocalMembers()).sort(compareBySortOrder);
+  }
   const { data, error } = await supabase
     .from('family_members')
     .select('*')
     .order('created_at', { ascending: true });
   if (error) throw error;
-  return data as FamilyMember[];
+  return applyOrderOverrides(data as FamilyMember[]).sort(compareBySortOrder);
 }
 
 /** Single member by ID */
 export async function fetchMemberById(id: string): Promise<FamilyMember | null> {
-  if (!isSupabaseConfigured) return getLocalMembers().find(m => m.id === id) ?? null;
+  if (!isSupabaseConfigured) {
+    const found = getLocalMembers().find(m => m.id === id);
+    return found ? applyOrderOverride(found) : null;
+  }
   const { data, error } = await supabase
     .from('family_members')
     .select('*')
     .eq('id', id)
     .single();
   if (error) return null;
-  return data as FamilyMember;
+  return applyOrderOverride(data as FamilyMember);
 }
 
-/** Member with related members (parents, spouses, children, siblings) */
+function classifyMemberRelationships(id: string, rels: Relationship[]) {
+  const parentIds = new Set<string>();
+  const spouseIds = new Set<string>();
+  const childIds = new Set<string>();
+  const siblingIds = new Set<string>();
+
+  for (const r of rels) {
+    if (r.member_id === id) {
+      if (r.relationship_type === 'parent') parentIds.add(r.related_member_id);
+      else if (r.relationship_type === 'spouse') spouseIds.add(r.related_member_id);
+      else if (r.relationship_type === 'child') childIds.add(r.related_member_id);
+      else if (r.relationship_type === 'sibling') siblingIds.add(r.related_member_id);
+    } else if (r.related_member_id === id) {
+      if (r.relationship_type === 'parent') childIds.add(r.member_id);
+      else if (r.relationship_type === 'child') parentIds.add(r.member_id);
+      else if (r.relationship_type === 'spouse') spouseIds.add(r.member_id);
+      else if (r.relationship_type === 'sibling') siblingIds.add(r.member_id);
+    }
+  }
+
+  return { parentIds, spouseIds, childIds, siblingIds };
+}
+
+/** Member with related members (parents, spouses, children, siblings sorted by birth order) */
 export async function fetchMemberWithRelations(id: string): Promise<FamilyMemberWithRelations | null> {
   if (!isSupabaseConfigured) {
-    const member = getLocalMembers().find(m => m.id === id);
+    const all = applyOrderOverrides(getLocalMembers());
+    const member = all.find(m => m.id === id);
     if (!member) return null;
-    return { ...member, parents: [], spouses: [], children: [], siblings: [] };
+    const rels = getLocalRelationships().filter(r => r.member_id === id || r.related_member_id === id);
+    const { parentIds, spouseIds, childIds, siblingIds } = classifyMemberRelationships(id, rels);
+    const result: FamilyMemberWithRelations = {
+      ...member,
+      parents: all.filter(m => parentIds.has(m.id)).sort(compareBySortOrder),
+      spouses: all.filter(m => spouseIds.has(m.id)).sort(compareBySortOrder),
+      children: all.filter(m => childIds.has(m.id)).sort(compareByBirthOrder),
+      siblings: all.filter(m => siblingIds.has(m.id)).sort(compareByBirthOrder),
+    };
+    return result;
   }
 
   const { data: member, error } = await supabase
@@ -247,12 +368,9 @@ export async function fetchMemberWithRelations(id: string): Promise<FamilyMember
     .select('*')
     .or(`member_id.eq.${id},related_member_id.eq.${id}`);
 
-  const relIds = (rels ?? []).map(r => r.member_id === id ? r.related_member_id : r.member_id);
-  const relTypes: Record<string, string> = {};
-  (rels ?? []).forEach(r => {
-    const otherId = r.member_id === id ? r.related_member_id : r.member_id;
-    relTypes[otherId] = r.relationship_type;
-  });
+  const typedRels = (rels ?? []) as Relationship[];
+  const { parentIds, spouseIds, childIds, siblingIds } = classifyMemberRelationships(id, typedRels);
+  const relIds = [...new Set([...parentIds, ...spouseIds, ...childIds, ...siblingIds])];
 
   let relatedMembers: FamilyMember[] = [];
   if (relIds.length) {
@@ -260,15 +378,15 @@ export async function fetchMemberWithRelations(id: string): Promise<FamilyMember
       .from('family_members')
       .select('*')
       .in('id', relIds);
-    relatedMembers = (rm ?? []) as FamilyMember[];
+    relatedMembers = applyOrderOverrides((rm ?? []) as FamilyMember[]);
   }
 
   const result: FamilyMemberWithRelations = {
-    ...(member as FamilyMember),
-    parents: relatedMembers.filter(m => relTypes[m.id] === 'parent'),
-    spouses: relatedMembers.filter(m => relTypes[m.id] === 'spouse'),
-    children: relatedMembers.filter(m => relTypes[m.id] === 'child'),
-    siblings: relatedMembers.filter(m => relTypes[m.id] === 'sibling'),
+    ...applyOrderOverride(member as FamilyMember),
+    parents: relatedMembers.filter(m => parentIds.has(m.id)).sort(compareBySortOrder),
+    spouses: relatedMembers.filter(m => spouseIds.has(m.id)).sort(compareBySortOrder),
+    children: relatedMembers.filter(m => childIds.has(m.id)).sort(compareByBirthOrder),
+    siblings: relatedMembers.filter(m => siblingIds.has(m.id)).sort(compareByBirthOrder),
   };
 
   // Cache for instant re-use
@@ -299,12 +417,21 @@ export async function upsertMember(
 ): Promise<FamilyMember> {
   // Strip relational or non-column fields so Supabase schema doesn't reject them
   const {
-    parents,
-    spouses,
-    children,
-    siblings,
-    ...memberPayload
+    parents: _parents,
+    spouses: _spouses,
+    children: _children,
+    siblings: _siblings,
+    ...rawPayload
   } = member as any;
+
+  const birthOrder = normalizeOrderNumber(rawPayload.birth_order);
+  const sortOrder = normalizeOrderNumber(rawPayload.sort_order);
+
+  const memberPayload = {
+    ...rawPayload,
+    birth_order: birthOrder,
+    sort_order: sortOrder,
+  };
 
   if (!isSupabaseConfigured) {
     const members = getLocalMembers();
@@ -320,6 +447,8 @@ export async function upsertMember(
       occupation: memberPayload.occupation ?? null,
       hometown: memberPayload.hometown ?? null,
       branch: memberPayload.branch ?? null,
+      birth_order: birthOrder,
+      sort_order: sortOrder,
       status: memberPayload.status ?? 'draft',
       profile_photo_url: memberPayload.profile_photo_url ?? null,
       is_public: memberPayload.is_public ?? true,
@@ -340,10 +469,102 @@ export async function upsertMember(
     .upsert({ ...memberPayload, updated_at: new Date().toISOString() })
     .select()
     .single();
-  if (error) throw error;
+
+  if (error) {
+    if (isMissingOrderColumnError(error)) {
+      console.warn(
+        '[KKKC Family] birth_order/sort_order column missing in Supabase; saving order locally until birth-order-migration.sql is run.'
+      );
+      const { birth_order: _bo, sort_order: _so, ...fallbackPayload } = memberPayload;
+      const { data: fallbackData, error: fallbackError } = await supabase
+        .from('family_members')
+        .upsert({ ...fallbackPayload, updated_at: new Date().toISOString() })
+        .select()
+        .single();
+      if (fallbackError) throw fallbackError;
+      const fallbackSaved = fallbackData as FamilyMember;
+      saveLocalOrderOverride(fallbackSaved.id, { birth_order: birthOrder, sort_order: sortOrder });
+      const merged: FamilyMember = { ...fallbackSaved, birth_order: birthOrder, sort_order: sortOrder };
+      invalidateMemberLocalCaches(merged);
+      return merged;
+    }
+    throw error;
+  }
+
   const saved = data as FamilyMember;
+  removeLocalOrderOverride(saved.id);
   invalidateMemberLocalCaches(saved);
   return saved;
+}
+
+/** Update birth_order / sort_order for a member (supports inline reordering) */
+export async function updateMemberOrder(
+  id: string,
+  order: { birth_order?: number | null; sort_order?: number | null }
+): Promise<FamilyMember> {
+  const birthOrder = order.birth_order !== undefined ? normalizeOrderNumber(order.birth_order) : undefined;
+  const sortOrder = order.sort_order !== undefined ? normalizeOrderNumber(order.sort_order) : undefined;
+
+  if (!isSupabaseConfigured) {
+    const members = getLocalMembers();
+    const idx = members.findIndex(m => m.id === id);
+    if (idx < 0) throw new Error('Member not found');
+    const updated: FamilyMember = {
+      ...members[idx],
+      ...(birthOrder !== undefined ? { birth_order: birthOrder } : {}),
+      ...(sortOrder !== undefined ? { sort_order: sortOrder } : {}),
+      updated_at: new Date().toISOString(),
+    };
+    members[idx] = updated;
+    saveLocalMembers(members);
+    invalidateMemberLocalCaches(updated);
+    return updated;
+  }
+
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (birthOrder !== undefined) patch.birth_order = birthOrder;
+  if (sortOrder !== undefined) patch.sort_order = sortOrder;
+
+  const { data, error } = await supabase
+    .from('family_members')
+    .update(patch)
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) {
+    if (isMissingOrderColumnError(error)) {
+      const current = getLocalOrderOverrides()[id] ?? {};
+      const nextOverride: OrderOverride = {
+        birth_order: birthOrder !== undefined ? birthOrder : current.birth_order ?? null,
+        sort_order: sortOrder !== undefined ? sortOrder : current.sort_order ?? null,
+      };
+      saveLocalOrderOverride(id, nextOverride);
+      const existing = await fetchMemberById(id);
+      if (existing) {
+        const merged = { ...existing, ...nextOverride };
+        invalidateMemberLocalCaches(merged);
+        return merged;
+      }
+      throw new Error('Member not found');
+    }
+    throw error;
+  }
+
+  const saved = data as FamilyMember;
+  removeLocalOrderOverride(saved.id);
+  invalidateMemberLocalCaches(saved);
+  return saved;
+}
+
+/** Update birth_order for an ordered list of children (1-based) */
+export async function updateChildrenBirthOrder(orderedChildIds: string[]): Promise<void> {
+  await Promise.all(
+    orderedChildIds.map((childId, index) =>
+      updateMemberOrder(childId, { birth_order: index + 1 })
+    )
+  );
+  clearRelationsLocalCache();
 }
 
 /** Archive (soft-delete) a member */
@@ -353,8 +574,12 @@ export async function archiveMember(id: string): Promise<void> {
 
 /** Permanently delete a member */
 export async function deleteMember(id: string): Promise<void> {
+  removeLocalOrderOverride(id);
   if (!isSupabaseConfigured) {
     saveLocalMembers(getLocalMembers().filter(m => m.id !== id));
+    saveLocalRelationships(
+      getLocalRelationships().filter(r => r.member_id !== id && r.related_member_id !== id)
+    );
     invalidateMemberLocalCaches(undefined, id);
     return;
   }
@@ -392,16 +617,51 @@ export async function updateMemberStatus(
 // Relationships
 // ─────────────────────────────────────────────────────────────────────────────
 
+function getInverseRelationType(type: RelationshipType): RelationshipType {
+  if (type === 'parent') return 'child';
+  if (type === 'child') return 'parent';
+  return type;
+}
+
 export async function addRelationship(
   memberId: string,
   relatedId: string,
   type: RelationshipType
 ): Promise<void> {
-  if (!isSupabaseConfigured) return;
+  if (memberId === relatedId) return;
+  const reverseType = getInverseRelationType(type);
+  const rows = [
+    { member_id: memberId, related_member_id: relatedId, relationship_type: type },
+    { member_id: relatedId, related_member_id: memberId, relationship_type: reverseType },
+  ];
+
+  if (!isSupabaseConfigured) {
+    const existing = getLocalRelationships();
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      const dup = existing.some(
+        r =>
+          r.member_id === row.member_id &&
+          r.related_member_id === row.related_member_id &&
+          r.relationship_type === row.relationship_type
+      );
+      if (!dup) {
+        existing.push({
+          id: crypto.randomUUID(),
+          ...row,
+          created_at: now,
+        });
+      }
+    }
+    saveLocalRelationships(existing);
+    clearRelationsLocalCache(memberId, relatedId);
+    return;
+  }
+
   const { error } = await supabase
     .from('relationships')
-    .insert({ member_id: memberId, related_member_id: relatedId, relationship_type: type });
-  if (error) throw error;
+    .upsert(rows, { onConflict: 'member_id,related_member_id,relationship_type', ignoreDuplicates: true });
+  if (error && error.code !== '23505') throw error;
   clearRelationsLocalCache(memberId, relatedId);
 }
 
@@ -409,7 +669,18 @@ export async function removeRelationship(
   memberId: string,
   relatedId: string
 ): Promise<void> {
-  if (!isSupabaseConfigured) return;
+  if (!isSupabaseConfigured) {
+    const filtered = getLocalRelationships().filter(
+      r =>
+        !(
+          (r.member_id === memberId && r.related_member_id === relatedId) ||
+          (r.member_id === relatedId && r.related_member_id === memberId)
+        )
+    );
+    saveLocalRelationships(filtered);
+    clearRelationsLocalCache(memberId, relatedId);
+    return;
+  }
   const { error } = await supabase
     .from('relationships')
     .delete()
@@ -426,54 +697,107 @@ export async function buildFamilyTree(rootId?: string): Promise<TreeNode | null>
   const members = await fetchAllMembers();
   if (!members.length) return null;
 
+  let relationships: Relationship[] = [];
   if (!isSupabaseConfigured) {
-    const root = rootId ? members.find(m => m.id === rootId) : members.find(m => m.status === 'published') ?? members[0];
-    if (!root) return null;
-    const toNode = (m: FamilyMember): TreeNode => ({
-      id: m.id, name: m.full_name, gender: m.gender,
-      dob: m.dob, dod: m.dod, profile_photo_url: m.profile_photo_url,
-      branch: m.branch,
-      spouses: [], children: [],
-    });
-    return toNode(root);
+    relationships = getLocalRelationships();
+  } else {
+    const { data: rels } = await supabase.from('relationships').select('*');
+    relationships = (rels ?? []) as Relationship[];
   }
-
-  const { data: rels } = await supabase.from('relationships').select('*');
-  const relationships = rels ?? [];
 
   const memberMap = new Map(members.map(m => [m.id, m]));
 
+  // Track members who have at least one parent so we pick an ancestor as default root
+  const membersWithParents = new Set<string>();
+  for (const r of relationships) {
+    if (r.relationship_type === 'parent') membersWithParents.add(r.member_id);
+    else if (r.relationship_type === 'child') membersWithParents.add(r.related_member_id);
+  }
+
   const toNode = (m: FamilyMember, visited = new Set<string>()): TreeNode => {
-    if (visited.has(m.id)) return {
-      id: m.id, name: m.full_name, gender: m.gender,
-      dob: m.dob, dod: m.dod, profile_photo_url: m.profile_photo_url,
-      branch: m.branch,
-      spouses: [], children: [],
-    };
+    if (visited.has(m.id)) {
+      return {
+        id: m.id,
+        name: m.full_name,
+        gender: m.gender,
+        dob: m.dob,
+        dod: m.dod,
+        profile_photo_url: m.profile_photo_url,
+        branch: m.branch,
+        birth_order: m.birth_order ?? null,
+        sort_order: m.sort_order ?? null,
+        spouses: [],
+        children: [],
+      };
+    }
     visited.add(m.id);
 
-    const spouseIds = relationships
-      .filter(r => (r.member_id === m.id || r.related_member_id === m.id) && r.relationship_type === 'spouse')
-      .map(r => r.member_id === m.id ? r.related_member_id : r.member_id);
+    const spouseIds = [
+      ...new Set(
+        relationships
+          .filter(r => (r.member_id === m.id || r.related_member_id === m.id) && r.relationship_type === 'spouse')
+          .map(r => r.member_id === m.id ? r.related_member_id : r.member_id)
+      ),
+    ];
 
-    const childIds = relationships
-      .filter(r => r.member_id === m.id && r.relationship_type === 'child')
-      .map(r => r.related_member_id);
+    const parentsToCheck = [m.id, ...spouseIds];
+    const rawChildIds = new Set<string>();
+    for (const r of relationships) {
+      if (parentsToCheck.includes(r.member_id) && r.relationship_type === 'child') {
+        rawChildIds.add(r.related_member_id);
+      } else if (parentsToCheck.includes(r.related_member_id) && r.relationship_type === 'parent') {
+        rawChildIds.add(r.member_id);
+      }
+    }
+
+    const validChildren = [...rawChildIds]
+      .filter(cid => {
+        if (cid === m.id || spouseIds.includes(cid)) return false;
+        if (visited.has(cid)) return false;
+        const isParentOfCurrent = relationships.some(
+          r =>
+            (r.member_id === m.id && r.related_member_id === cid && r.relationship_type === 'parent') ||
+            (r.member_id === cid && r.related_member_id === m.id && r.relationship_type === 'child')
+        );
+        return !isParentOfCurrent;
+      })
+      .map(cid => memberMap.get(cid))
+      .filter((c): c is FamilyMember => Boolean(c))
+      .sort(compareByBirthOrder);
+
+    const validSpouses = spouseIds
+      .map(sid => memberMap.get(sid))
+      .filter((s): s is FamilyMember => Boolean(s))
+      .filter(s => !visited.has(s.id))
+      .sort(compareBySortOrder);
 
     return {
-      id: m.id, name: m.full_name, gender: m.gender,
-      dob: m.dob, dod: m.dod, profile_photo_url: m.profile_photo_url,
+      id: m.id,
+      name: m.full_name,
+      gender: m.gender,
+      dob: m.dob,
+      dod: m.dod,
+      profile_photo_url: m.profile_photo_url,
       branch: m.branch,
-      spouses: spouseIds.map(id => memberMap.get(id)).filter(Boolean).map(s => toNode(s!, new Set(visited))),
-      children: childIds.map(id => memberMap.get(id)).filter(Boolean).map(c => toNode(c!, new Set(visited))),
+      birth_order: m.birth_order ?? null,
+      sort_order: m.sort_order ?? null,
+      spouses: validSpouses.map(s => toNode(s, new Set(visited))),
+      children: validChildren.map(c => toNode(c, new Set(visited))),
     };
   };
 
-  const root = rootId ? memberMap.get(rootId) : members.find(m => m.status === 'published') ?? members[0];
+  let root: FamilyMember | undefined = rootId ? memberMap.get(rootId) : undefined;
+  if (!root) {
+    const published = members.filter(m => m.status === 'published');
+    const rootCandidates = published.filter(m => !membersWithParents.has(m.id));
+    root = rootCandidates[0] ?? published[0] ?? members.filter(m => !membersWithParents.has(m.id))[0] ?? members[0];
+  }
   if (!root) return null;
 
   const tree = toNode(root);
-  try { localStorage.setItem('kkc_cached_family_tree_v2', JSON.stringify(tree)); } catch {}
+  if (!rootId) {
+    try { localStorage.setItem('kkc_cached_family_tree_v2', JSON.stringify(tree)); } catch {}
+  }
   return tree;
 }
 
@@ -629,5 +953,19 @@ function getLocalMembers(): FamilyMember[] {
 function saveLocalMembers(members: FamilyMember[]): void {
   try {
     localStorage.setItem('kkc_members_v1', JSON.stringify(members));
+  } catch {}
+}
+
+function getLocalRelationships(): Relationship[] {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL_RELS_KEY) || '[]') as Relationship[];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalRelationships(rels: Relationship[]): void {
+  try {
+    localStorage.setItem(LOCAL_RELS_KEY, JSON.stringify(rels));
   } catch {}
 }
